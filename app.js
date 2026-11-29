@@ -77,18 +77,29 @@ function makeSupabaseBackend(){
     async signIn(email,pw){ const {error}=await sb.auth.signInWithPassword({email,password:pw}); if(error) throw error; },
     async signOut(){ await sb.auth.signOut(); },
     async session(){ const {data}=await sb.auth.getSession(); return data.session; },
-    async listEvents(){ const {data}=await sb.from('events').select('*').order('created_at',{ascending:false});
-      const out=[]; for(const e of (data||[])){
-        const {data:rs}=await sb.from('registrations').select('party_size,slot_id').eq('event_id',e.id);
-        const regs=rs||[]; const people=regs.reduce((a,r)=>a+(r.party_size||1),0);
-        let slots=[];
-        if(e.has_slots){
-          const {data:sl}=await sb.from('event_slots').select('*').eq('event_id',e.id)
-            .order('sort').order('starts_at');
-          slots=(sl||[]).map(x=>({...x,
-            taken:regs.filter(r=>r.slot_id===x.id).reduce((a,r)=>a+(r.party_size||1),0)}));
-        }
-        out.push({...e, registered:people, groups:regs.length, slots}); } return out; },
+    // 三個查詢平行送出，在前端分組。
+    // 原本是一場活動一趟（N+1），活動越多越慢；現在固定 3 趟。
+    async listEvents(){
+      const [ev, rg, sl] = await Promise.all([
+        sb.from('events').select('*').order('created_at',{ascending:false}),
+        sb.from('registrations').select('event_id,slot_id,party_size'),
+        sb.from('event_slots').select('*').order('sort').order('starts_at'),
+      ]);
+      const regsBy={}, slotsBy={}, takenBy={};
+      (rg.data||[]).forEach(r=>{
+        (regsBy[r.event_id]=regsBy[r.event_id]||[]).push(r);
+        if(r.slot_id) takenBy[r.slot_id]=(takenBy[r.slot_id]||0)+(r.party_size||1);
+      });
+      (sl.data||[]).forEach(x=>{ (slotsBy[x.event_id]=slotsBy[x.event_id]||[]).push(x); });
+      return (ev.data||[]).map(e=>{
+        const regs=regsBy[e.id]||[];
+        return {...e,
+          registered: regs.reduce((a,r)=>a+(r.party_size||1),0),
+          groups: regs.length,
+          slots: e.has_slots ? (slotsBy[e.id]||[]).map(x=>({...x, taken:takenBy[x.id]||0})) : [],
+        };
+      });
+    },
     async createEvent(ev,slots){ const {data,error}=await sb.from('events').insert(ev).select().single();
       if(error) throw error;
       if(slots&&slots.length){
@@ -633,17 +644,30 @@ async function renderRegister(slug){
 // ============================================================
 // 後台
 // ============================================================
+// 第一批活動資料在等登入驗證的同時就先抓，省掉一趟等待
+let prefetchedEvents=null;
+
 async function renderAdmin(){
-  const sess=await backend.session();
+  // 先把外框畫出來，不要讓畫面空白著等網路
+  applyBrand(DEFAULT_BRAND);
+  app.innerHTML=`<div class="brand"><img src="${brandOf(DEFAULT_BRAND).logo}" alt="" style="height:26px"><span>${esc(CONFIG.CAFE_NAME)}・後台</span></div>
+    <div class="card"><p style="color:var(--muted);margin:0">載入中…</p></div>`;
+
+  // 三件事同時送出，不要一個等一個
+  const sessP = backend.session();
+  const cfgP  = backend.loadConfig().catch(()=>({}));
+  const evsP  = backend.listEvents().catch(()=>null);
+
+  const sess=await sessP;
   if(!sess){ return renderLogin(); }
-  // 欄位定義與範本都存在資料庫，進後台先載入
-  try{
-    const cfg=await backend.loadConfig();
-    if(Array.isArray(cfg.participant_fields) && cfg.participant_fields.length){
-      FIELD_LIST=cfg.participant_fields; indexFields();
-    }
-    PRESETS = Array.isArray(cfg.presets) ? cfg.presets : [];
-  }catch(e){ PRESETS=[]; }
+
+  const cfg=await cfgP;
+  if(Array.isArray(cfg.participant_fields) && cfg.participant_fields.length){
+    FIELD_LIST=cfg.participant_fields; indexFields();
+  }
+  PRESETS = Array.isArray(cfg.presets) ? cfg.presets : [];
+  prefetchedEvents = evsP;
+
   app.innerHTML=`<div class="brand"><img src="${brandOf(DEFAULT_BRAND).logo}" alt="" style="height:26px"><span>${esc(CONFIG.CAFE_NAME)}・後台</span></div>
     ${backend.demo?'<div class="banner">🔧 示範模式：資料存在瀏覽器記憶體，重新整理會還原。設定好 Supabase 後即為正式資料。</div>':''}
     <div class="tabs2">
@@ -1448,7 +1472,10 @@ async function refreshList(){
   const box=app.querySelector('#list');
   if(!box) return;                     // 不在「活動總覽」分頁時不用更新
   box.innerHTML='<p style="color:var(--muted);margin-top:20px">載入活動中…</p>';
-  adminEvents=await backend.listEvents();
+  // 進後台時已經先抓了一份，第一次直接用，不必再跑一趟
+  let evs=null;
+  if(prefetchedEvents){ evs=await prefetchedEvents; prefetchedEvents=null; }
+  adminEvents = evs || await backend.listEvents();
   renderTable();
 }
 
