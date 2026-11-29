@@ -183,6 +183,7 @@
   .sgrph{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600;
     color:var(--accent-ink); padding:6px 0; border-bottom:1px solid var(--line); margin-bottom:4px}
   .sgrpe{font-size:13px; color:var(--muted); padding:4px 0}
+  .rtime{display:inline-block; font-size:12px; color:var(--muted); margin-left:8px; white-space:nowrap}
   .pty{font-family:var(--font-head),serif; color:var(--accent-ink); background:#f3ead9;
     padding:1px 7px; border-radius:999px; font-size:12px}
 

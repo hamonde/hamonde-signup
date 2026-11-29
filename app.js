@@ -319,6 +319,13 @@ const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const fmtDate=d=>d?new Date(d).toLocaleString('zh-TW',{year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'}):'時間未定';
 const fmtDay=d=>d?new Date(d).toLocaleDateString('zh-TW',{year:'numeric',month:'long',day:'numeric'}):'日期未定';
 const fmtTime=d=>d?new Date(d).toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false}):'';
+// 後台名單用：月/日 時:分（同年不顯示年份）
+const fmtStamp=d=>{
+  if(!d) return '';
+  const t=new Date(d), p=n=>String(n).padStart(2,'0');
+  const y = t.getFullYear()!==new Date().getFullYear() ? t.getFullYear()+'/' : '';
+  return `${y}${t.getMonth()+1}/${t.getDate()} ${p(t.getHours())}:${p(t.getMinutes())}`;
+};
 // 時段型活動只顯示日期，不顯示時間點
 const fmtWhen=info=>info.has_slots?fmtDay(info.event_date):fmtDate(info.event_date);
 function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
@@ -760,6 +767,8 @@ function renderNewEventPanel(){
       <label for="ds">活動說明</label><textarea id="ds" placeholder="時間、地點、費用、注意事項…"></textarea>
       <label for="sm">報名成功顯示文字（客人送出後看到，可每場不同）</label>
       <textarea id="sm">已完成該次會員活動報名，請留意 LINE 訊息以確認資訊。</textarea>
+      <label for="nt">報名成功通知模板（後台複製給報名者用，可用 {姓名}、{活動名稱}、{日期}、{時段}、{人數}）</label>
+      <textarea id="nt" placeholder="留空則使用預設格式"></textarea>
       <button class="btn" id="create">建立並產生報名連結</button>
       <div class="err" id="cerr"></div>
     </div>`;
@@ -1024,8 +1033,12 @@ function drawPresetEditor(panel){
         <textarea class="p-desc" rows="3">${esc(v.description||'')}</textarea></div>
     </div>
     <div class="cfgline sub">
-      <div class="pf wide"><label>預設報名完成說明</label>
+      <div class="pf wide"><label>預設報名完成說明（客人送出後看到）</label>
         <textarea class="p-sm" rows="2">${esc(v.success_message||'')}</textarea></div>
+    </div>
+    <div class="cfgline sub">
+      <div class="pf wide"><label>報名成功通知模板（後台複製給報名者用，可用 {姓名}、{活動名稱}、{日期}、{時段}、{人數}）</label>
+        <textarea class="p-nt" rows="4">${esc(v.notify_template||'')}</textarea></div>
     </div>
     <div class="cfgline sub">
       <label class="pfchk"><input type="checkbox" class="p-hs"${v.has_slots?' checked':''}> 開放時段</label>
@@ -1089,6 +1102,7 @@ function drawPresetEditor(panel){
         title: r.querySelector('.p-title').value.trim(),
         description: r.querySelector('.p-desc').value.trim(),
         success_message: r.querySelector('.p-sm').value.trim(),
+        notify_template: r.querySelector('.p-nt').value.trim(),
       });
     }
     const btn=panel.querySelector('#savepresets'); btn.disabled=true; btn.textContent='儲存中…';
@@ -1098,6 +1112,25 @@ function drawPresetEditor(panel){
     }catch(e){ err.textContent='儲存失敗：'+(e.message||'請稍後再試。'); }
     btn.disabled=false; btn.textContent='儲存範本設定';
   };
+}
+
+// 報名成功通知的預設模板。因為模板可共用於多場活動，
+// 活動名稱與日期一律用佔位符，不能寫死。
+function defaultNotify(e){
+  return `{姓名} 您好，您已成功報名「{活動名稱}」🎉\n🗓 {日期}`
+    + (e && e.has_slots ? `\n🕘 您的時段：{時段}` : '')
+    + (e && e.allow_party ? `\n👥 報名人數：{人數} 位` : '')
+    + `\n名額已為您保留，屆時見！\n— ${CONFIG.CAFE_NAME}`;
+}
+
+// 把佔位符換成實際內容
+function fillNotify(tpl, e, r, slotTime){
+  return String(tpl||'')
+    .replace(/{姓名}/g,   r.name || '')
+    .replace(/{活動名稱}/g, e.title || '')
+    .replace(/{日期}/g,   e.has_slots ? fmtDay(e.event_date) : fmtDate(e.event_date))
+    .replace(/{時段}/g,   slotTime || '')
+    .replace(/{人數}/g,   String(r.party_size || 1));
 }
 
 // ============================================================
@@ -1140,6 +1173,9 @@ function buildEditor(box, e){
 
       <label>報名成功顯示文字</label>
       <textarea class="e-sm">${esc(e.success_message||DEFAULT_SUCCESS)}</textarea>
+
+      <label>報名成功通知模板（可用 {姓名}、{活動名稱}、{日期}、{時段}、{人數}）</label>
+      <textarea class="e-nt" rows="4" placeholder="留空則使用預設格式">${esc(e.notify_template||'')}</textarea>
 
       ${e.has_slots?`<label style="margin-top:16px">時段</label>
         <div class="e-slots">${slots.map(x=>`
@@ -1194,6 +1230,7 @@ function buildEditor(box, e){
       title, description:$('.e-ds').value.trim(),
       brand:$('.e-br').value,
       success_message:$('.e-sm').value.trim()||DEFAULT_SUCCESS,
+      notify_template:$('.e-nt').value.trim()||null,
       event_date: dv ? new Date(e.has_slots ? dv+'T00:00:00' : dv).toISOString() : null,
     };
 
@@ -1363,6 +1400,7 @@ function wireEventForm(panel){
     if(v.title)           panel.querySelector('#t').value=v.title;
     if(v.description)     panel.querySelector('#ds').value=v.description;
     if(v.success_message) panel.querySelector('#sm').value=v.success_message;
+    if(v.notify_template)  panel.querySelector('#nt').value=v.notify_template;
     syncBrand(); syncFields(); syncContact();
     toast('已套用範本：'+v.label);
   });
@@ -1427,6 +1465,7 @@ async function createEvent(){
   const desc=app.querySelector('#ds').value.trim();
   const members_only=app.querySelector('#mo').checked;
   const success_message=app.querySelector('#sm').value.trim() || DEFAULT_SUCCESS;
+  const notify_template=app.querySelector('#nt').value.trim() || null;
   const has_slots=app.querySelector('#hs').checked;
   const brand=app.querySelector('#br').value;
   const collect_contact=app.querySelector('#mo').checked || app.querySelector('#cc').checked;
@@ -1463,7 +1502,8 @@ async function createEvent(){
 
   try{
     const ev=await backend.createEvent({title,description:desc,event_date,quota,members_only,
-      success_message,has_slots,allow_party,max_party,brand,participant_fields,collect_contact}, slots);
+      success_message,has_slots,allow_party,max_party,brand,participant_fields,collect_contact,
+      notify_template}, slots);
     toast('活動建立完成');
     navigator.clipboard?.writeText(regLink(ev.slug, ev.brand)).then(()=>toast('報名連結已複製'));
     switchTab('events');               // 跳回總覽，立刻看到剛建立的活動
@@ -1550,7 +1590,7 @@ async function buildDetail(detail, e){
       <div class="msg-label">📣 報名邀請訊息（貼到 LINE 揪團用）</div>
       <textarea class="invite"></textarea>
       <button class="mini" data-a="copy-invite">複製邀請訊息</button>
-      <div class="msg-label" style="margin-top:16px">✅ 報名成功通知（可用 {姓名}${e.has_slots?'、{時段}':''}${e.allow_party?'、{人數}':''} 代入，每位會員各發一則）</div>
+      <div class="msg-label" style="margin-top:16px">✅ 報名成功通知（可用 {姓名}、{活動名稱}、{日期}${e.has_slots?'、{時段}':''}${e.allow_party?'、{人數}':''} 代入；在這裡改只影響這次複製，要永久改請到「編輯活動」或範本）</div>
       <textarea class="tmpl"></textarea>
     </div>
     <div class="dmeta"><span class="bdot" style="background:${
@@ -1580,11 +1620,7 @@ async function buildDetail(detail, e){
 
   detail.querySelector('.invite').value =
     `【HAMONDE 活動報名】${e.title}\n🗓 ${date}\n名額有限，手刀報名 👉 ${link}`;
-  detail.querySelector('.tmpl').value =
-    `{姓名} 您好，您已成功報名「${e.title}」🎉\n🗓 ${date}`
-    + (e.has_slots?`\n🕘 您的時段：{時段}`:'')
-    + (e.allow_party?`\n👥 報名人數：{人數} 位`:'')
-    + `\n名額已為您保留，屆時見！\n— HAMONDE CAFE 愛蒙娣咖啡`;
+  detail.querySelector('.tmpl').value = e.notify_template || defaultNotify(e);
 
   detail.querySelector('[data-a="toggle"]').onclick=async()=>{
     await backend.setOpen(e.id, !e.is_open); e.is_open=!e.is_open; renderTable();
@@ -1641,7 +1677,8 @@ async function buildDetail(detail, e){
     }).join('')}</div>`;
   };
   const line=(r,i)=>`<div class="nrow"><span>${i+1}. ${esc(r.name)}　${r.phone?esc(r.phone):'<span style="color:var(--muted)">未留聯絡方式</span>'}${
-      (r.party_size||1)>1?`　<b class="pty">${r.party_size} 位</b>`:''}</span>
+      (r.party_size||1)>1?`　<b class="pty">${r.party_size} 位</b>`:''}
+      <span class="rtime">🕐 ${esc(fmtStamp(r.created_at))}</span></span>
     <button class="nbtn" data-id="${r.id}">複製通知</button></div>${pdetail(r)}`;
 
   if(e.has_slots){
@@ -1660,10 +1697,7 @@ async function buildDetail(detail, e){
 
   n.querySelectorAll('.nbtn').forEach(b=>{ b.onclick=()=>{
     const r=rs.find(x=>String(x.id)===String(b.dataset.id)); if(!r) return;
-    const msg=detail.querySelector('.tmpl').value
-      .replace(/{姓名}/g, r.name)
-      .replace(/{時段}/g, slotTime(r.slot_id))
-      .replace(/{人數}/g, String(r.party_size||1));
+    const msg=fillNotify(detail.querySelector('.tmpl').value, e, r, slotTime(r.slot_id));
     navigator.clipboard?.writeText(msg); toast('已複製給 '+r.name+' 的通知');
   };});
 }
