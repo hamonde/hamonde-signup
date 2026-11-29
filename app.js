@@ -648,26 +648,17 @@ async function renderRegister(slug){
 let prefetchedEvents=null;
 
 async function renderAdmin(){
-  // 先把外框畫出來，不要讓畫面空白著等網路
   applyBrand(DEFAULT_BRAND);
-  app.innerHTML=`<div class="brand"><img src="${brandOf(DEFAULT_BRAND).logo}" alt="" style="height:26px"><span>${esc(CONFIG.CAFE_NAME)}・後台</span></div>
-    <div class="card"><p style="color:var(--muted);margin:0">載入中…</p></div>`;
 
-  // 三件事同時送出，不要一個等一個
+  // 三件事同時送出，而且都不擋畫面
   const sessP = backend.session();
   const cfgP  = backend.loadConfig().catch(()=>({}));
   const evsP  = backend.listEvents().catch(()=>null);
-
-  const sess=await sessP;
-  if(!sess){ return renderLogin(); }
-
-  const cfg=await cfgP;
-  if(Array.isArray(cfg.participant_fields) && cfg.participant_fields.length){
-    FIELD_LIST=cfg.participant_fields; indexFields();
-  }
-  PRESETS = Array.isArray(cfg.presets) ? cfg.presets : [];
   prefetchedEvents = evsP;
 
+  // 立刻把完整的後台外框畫出來。
+  // 登入驗證（auth 冷啟動時可能要數秒）不該擋住整個畫面，
+  // 等它回來如果發現沒登入，再退回登入頁。
   app.innerHTML=`<div class="brand"><img src="${brandOf(DEFAULT_BRAND).logo}" alt="" style="height:26px"><span>${esc(CONFIG.CAFE_NAME)}・後台</span></div>
     ${backend.demo?'<div class="banner">🔧 示範模式：資料存在瀏覽器記憶體，重新整理會還原。設定好 Supabase 後即為正式資料。</div>':''}
     <div class="tabs2">
@@ -683,6 +674,20 @@ async function renderAdmin(){
   const tabs=app.querySelectorAll('.t2');
   tabs.forEach(b=> b.onclick=()=> switchTab(b.dataset.t));
   switchTab('events');
+
+  // 設定回來後套用；若使用者已經切到會用到設定的分頁，就重畫那一頁
+  cfgP.then(cfg=>{
+    if(Array.isArray(cfg.participant_fields) && cfg.participant_fields.length){
+      FIELD_LIST=cfg.participant_fields; indexFields();
+    }
+    PRESETS = Array.isArray(cfg.presets) ? cfg.presets : [];
+    const cur=[...app.querySelectorAll('.t2')].find(b=>b.classList.contains('on'));
+    if(cur && ['new','fields','presets'].includes(cur.dataset.t)) switchTab(cur.dataset.t);
+  });
+
+  // 真的沒登入才退回登入頁
+  sessP.then(sess=>{ if(!sess){ prefetchedEvents=null; renderLogin(); } })
+       .catch(()=>{ prefetchedEvents=null; renderLogin(); });
 }
 
 // 切換後台分頁（也供建立活動後自動跳回總覽用）
