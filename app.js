@@ -14,6 +14,7 @@ const CONFIG = {
 const BRANDS = {
   hamonde: {
     name:'HAMONDE CAFE 愛蒙娣咖啡',
+    sign:'HAMONDE CAFE 愛蒙娣咖啡',
     logo:'assets/hamonde-logo.png', logoH:86, hero:true, logoHasName:true, page:'',
     font:'"Fraunces"',
     theme:{ ink:'#2A211A', paper:'#F4ECDE', card:'#FFFDF9', line:'#E4D8C4',
@@ -22,6 +23,7 @@ const BRANDS = {
   },
   qiankun: {
     name:'乾坤堂　QIAN KUN TANG',
+    sign:'乾坤堂',
     logo:'assets/qiankun-logo.png', logoH:112, hero:true, logoHasName:true, page:'q.html',
     font:'"Noto Serif TC"',
     theme:{ ink:'#1A1A1A', paper:'#F3F1EA', card:'#FFFFFF', line:'#DCD8CC',
@@ -33,6 +35,8 @@ const BRANDS = {
 const DEFAULT_BRAND=(typeof PAGE_BRAND!=='undefined' && BRANDS[PAGE_BRAND]) ? PAGE_BRAND : 'hamonde';
 
 function brandOf(key){ return BRANDS[key] || BRANDS[DEFAULT_BRAND]; }
+// 訊息署名用：乾坤堂的活動就署乾坤堂，不要一律署 HAMONDE
+function brandSign(key){ const b=brandOf(key); return b.sign || b.name; }
 
 // 套用品牌：替換 CSS 變數即可，版型完全不用動
 function applyBrand(key){
@@ -889,19 +893,24 @@ function renderFieldsPanel(){
   }).catch(()=>{});
 }
 
+// 範本一次只編輯一個：上方選、下方編，避免改錯或忘記存
+let presetList=[], presetSel=0, presetDirty=false;
+
 function renderPresetsPanel(){
   const panel=app.querySelector('#panel');
+  presetList=JSON.parse(JSON.stringify(PRESETS||[]));
+  presetSel=presetList.length?0:-1;
+  presetDirty=false;
   panel.innerHTML=`
     <div class="card">
       <h1 style="font-size:20px">活動範本</h1>
       <p class="cfgnote">建立活動時一鍵套用的設定組合。填了預設文案的話，
         套用時會一併帶入，再改日期就能開下一梯。</p>
-      <div id="presetlist"></div>
-      <button type="button" class="addslot" id="addpreset">＋ 新增範本</button>
-      <div class="dirtynote" id="pdirty" hidden>⚠️ 有未儲存的變更，請按下方「儲存範本設定」才會生效。</div>
-      <div class="err" id="perr"></div>
-      <button class="btn" id="savepresets" style="margin-top:12px">儲存範本設定</button>
+      <label>選擇要編輯的範本</label>
+      <div class="presets" id="pchips"></div>
+      <div id="peditor"></div>
     </div>`;
+  drawPresetChips(panel);
   drawPresetEditor(panel);
 }
 
@@ -1011,126 +1020,177 @@ function drawFieldEditor(panel){
 }
 
 // ── 活動範本編輯 ──────────────────────────────────────────
-function drawPresetEditor(panel){
-  const box=panel.querySelector('#presetlist');
-  const row=v=>`<div class="cfgrow">
-    <div class="cfgline">
-      <div class="pf"><label>範本名稱</label><input class="p-label" value="${esc(v.label||'')}"></div>
-      <div class="pf"><label>品牌</label>
-        <select class="p-brand">${Object.entries(BRANDS).map(([k,b])=>
-          `<option value="${k}"${v.brand===k?' selected':''}>${esc(b.name)}</option>`).join('')}</select></div>
-    </div>
-    <div class="cfgline sub">
-      <div class="pf wide"><label>範本說明（只顯示在後台的範本按鈕上）</label>
-        <input class="p-hint" value="${esc(v.hint||'')}"></div>
-    </div>
-    <div class="cfgline sub">
-      <div class="pf wide"><label>預設活動名稱</label>
-        <input class="p-title" value="${esc(v.title||'')}" placeholder="留空則套用範本時不帶入"></div>
-    </div>
-    <div class="cfgline sub">
-      <div class="pf wide"><label>預設活動說明</label>
-        <textarea class="p-desc" rows="3">${esc(v.description||'')}</textarea></div>
-    </div>
-    <div class="cfgline sub">
-      <div class="pf wide"><label>預設報名完成說明（客人送出後看到）</label>
-        <textarea class="p-sm" rows="2">${esc(v.success_message||'')}</textarea></div>
-    </div>
-    <div class="cfgline sub">
-      <div class="pf wide"><label>報名成功通知模板（後台複製給報名者用，可用 {姓名}、{活動名稱}、{日期}、{時段}、{人數}）</label>
-        <textarea class="p-nt" rows="4">${esc(v.notify_template||'')}</textarea></div>
-    </div>
-    <div class="cfgline sub">
-      <label class="pfchk"><input type="checkbox" class="p-hs"${v.has_slots?' checked':''}> 開放時段</label>
-      <label class="pfchk"><input type="checkbox" class="p-mo"${v.members_only?' checked':''}> 限會員</label>
-      <label class="pfchk"><input type="checkbox" class="p-cc"${v.contact!==false?' checked':''}> 收聯絡電話</label>
-      <label class="pfchk"><input type="checkbox" class="p-ap"${v.allow_party?' checked':''}> 可攜伴</label>
-      <div class="pf" style="max-width:120px"><label>每組上限</label>
-        <input class="p-mp" inputmode="numeric" value="${v.max_party||1}"></div>
-    </div>
-    <div class="cfgline sub">
-      <div style="width:100%"><label style="margin-bottom:4px">收集的參與者資料</label>
-      <div class="pfpick">${FIELD_LIST.map(d=>`<label class="pfchk">
-        <input type="checkbox" class="p-f" data-k="${esc(d.key)}"${(v.fields||[]).includes(d.key)?' checked':''}>
-        ${esc(d.label||d.key)}</label>`).join('')}</div></div>
-    </div>
-    <div class="cfgfoot">
-      <button type="button" class="delbtn p-del">🗑 刪除這個範本</button>
-    </div>
-  </div>`;
+function drawPresetChips(panel){
+  const box=panel.querySelector('#pchips');
+  box.innerHTML = presetList.map((v,i)=>`
+      <button type="button" class="pst${i===presetSel?' on':''}" data-i="${i}">
+        <span class="pstb" style="background:${brandOf(v.brand).theme.accent}"></span>
+        <span class="pstt">${esc(v.label||'（未命名）')}${i===presetSel&&presetDirty?' ●':''}</span>
+        <span class="pstd">${esc(v.hint||'')}</span>
+      </button>`).join('')
+    + `<button type="button" class="pst padd" id="pnew">
+         <span class="pstt">＋ 新增範本</span>
+         <span class="pstd">建立一組新的設定</span></button>`;
 
-  box.innerHTML=PRESETS.map(row).join('')
-    || '<div class="pfnote">尚未設定任何範本</div>';
-  const dirty=()=>{
-    const n=panel.querySelector('#pdirty');
-    if(n) n.hidden=false;
-  };
-  const wire=r=>{ r.querySelector('.p-del').onclick=()=>{
-    const nm=r.querySelector('.p-label').value.trim()||'這個範本';
-    if(!confirm(`確定刪除範本「${nm}」？\n（不影響已經建立的活動）`)) return;
-    r.remove(); dirty();
-    if(!box.querySelector('.cfgrow'))
-      box.innerHTML='<div class="pfnote">尚未設定任何範本</div>';
-  }; };
-  box.querySelectorAll('.cfgrow').forEach(wire);
+  const leaveOk=()=> !presetDirty ||
+    confirm('這個範本有尚未儲存的變更，切換後會遺失。確定要離開嗎？');
 
-  panel.querySelector('#addpreset').onclick=()=>{
-    box.querySelector('.pfnote')?.remove();
-    box.insertAdjacentHTML('beforeend', row({brand:DEFAULT_BRAND, max_party:1, contact:true, fields:[]}));
-    const r=box.lastElementChild; wire(r); dirty();
-    r.querySelector('.p-label').focus();
-  };
-
-  panel.querySelector('#savepresets').onclick=async()=>{
-    const err=panel.querySelector('#perr'); err.textContent='';
-    const out=[];
-    for(const r of box.querySelectorAll('.cfgrow')){
-      const label=r.querySelector('.p-label').value.trim();
-      if(!label){ err.textContent='每個範本都要有名稱。'; return; }
-      const fields=[...r.querySelectorAll('.p-f')].filter(x=>x.checked).map(x=>x.dataset.k);
-      const mo=r.querySelector('.p-mo').checked;
-      out.push({
-        id: slugify(label, out.map(x=>x.id)),
-        label, hint:r.querySelector('.p-hint').value.trim(),
-        brand:r.querySelector('.p-brand').value,
-        has_slots:r.querySelector('.p-hs').checked,
-        members_only:mo,
-        contact: mo ? true : r.querySelector('.p-cc').checked,
-        allow_party: fields.length ? false : r.querySelector('.p-ap').checked,
-        max_party: Math.max(parseInt(r.querySelector('.p-mp').value,10)||1, 1),
-        fields,
-        title: r.querySelector('.p-title').value.trim(),
-        description: r.querySelector('.p-desc').value.trim(),
-        success_message: r.querySelector('.p-sm').value.trim(),
-        notify_template: r.querySelector('.p-nt').value.trim(),
-      });
-    }
-    const btn=panel.querySelector('#savepresets'); btn.disabled=true; btn.textContent='儲存中…';
-    try{
-      await backend.saveConfig('presets', out);
-      PRESETS=out; toast('範本設定已儲存'); drawPresetEditor(panel);
-    }catch(e){ err.textContent='儲存失敗：'+(e.message||'請稍後再試。'); }
-    btn.disabled=false; btn.textContent='儲存範本設定';
+  box.querySelectorAll('.pst[data-i]').forEach(b=> b.onclick=()=>{
+    const i=+b.dataset.i;
+    if(i===presetSel) return;
+    if(!leaveOk()) return;
+    presetSel=i; presetDirty=false;
+    drawPresetChips(panel); drawPresetEditor(panel);
+  });
+  panel.querySelector('#pnew').onclick=()=>{
+    if(!leaveOk()) return;
+    presetList.push({label:'', hint:'', brand:DEFAULT_BRAND, max_party:1,
+                     contact:true, members_only:false, fields:[]});
+    presetSel=presetList.length-1; presetDirty=true;
+    drawPresetChips(panel); drawPresetEditor(panel);
+    panel.querySelector('.p-label')?.focus();
   };
 }
 
-// 報名成功通知的預設模板。因為模板可共用於多場活動，
-// 活動名稱與日期一律用佔位符，不能寫死。
+function drawPresetEditor(panel){
+  const box=panel.querySelector('#peditor');
+  if(presetSel<0 || !presetList[presetSel]){
+    box.innerHTML='<div class="pfnote">尚未設定任何範本，按上方「＋ 新增範本」開始。</div>';
+    return;
+  }
+  const v=presetList[presetSel];
+  box.innerHTML=`
+    <div class="cfgrow">
+      <div class="cfgline">
+        <div class="pf"><label>範本名稱</label><input class="p-label" value="${esc(v.label||'')}"></div>
+        <div class="pf"><label>品牌</label>
+          <select class="p-brand">${Object.entries(BRANDS).map(([k,b])=>
+            `<option value="${k}"${v.brand===k?' selected':''}>${esc(b.name)}</option>`).join('')}</select></div>
+      </div>
+      <div class="cfgline sub">
+        <div class="pf wide"><label>範本說明（只顯示在範本按鈕上）</label>
+          <input class="p-hint" value="${esc(v.hint||'')}"></div>
+      </div>
+      <div class="cfgline sub">
+        <div class="pf wide"><label>預設活動名稱</label>
+          <input class="p-title" value="${esc(v.title||'')}" placeholder="留空則套用範本時不帶入"></div>
+      </div>
+      <div class="cfgline sub">
+        <div class="pf wide"><label>預設活動說明</label>
+          <textarea class="p-desc" rows="4">${esc(v.description||'')}</textarea></div>
+      </div>
+      <div class="cfgline sub">
+        <div class="pf wide"><label>預設報名完成說明（客人送出後看到）</label>
+          <textarea class="p-sm" rows="2">${esc(v.success_message||'')}</textarea></div>
+      </div>
+      <div class="cfgline sub">
+        <div class="pf wide"><label>報名成功通知模板（後台複製給報名者用，可用 {姓名}、{活動名稱}、{日期}、{時段}、{人數}）</label>
+          <textarea class="p-nt" rows="4">${esc(v.notify_template||'')}</textarea></div>
+      </div>
+      <div class="cfgline sub">
+        <label class="pfchk"><input type="checkbox" class="p-hs"${v.has_slots?' checked':''}> 開放時段</label>
+        <label class="pfchk"><input type="checkbox" class="p-mo"${v.members_only?' checked':''}> 限會員</label>
+        <label class="pfchk"><input type="checkbox" class="p-cc"${v.contact!==false?' checked':''}> 收聯絡電話</label>
+        <label class="pfchk"><input type="checkbox" class="p-ap"${v.allow_party?' checked':''}> 可攜伴</label>
+        <div class="pf" style="max-width:120px"><label>每組上限</label>
+          <input class="p-mp" inputmode="numeric" value="${v.max_party||1}"></div>
+      </div>
+      <div class="cfgline sub">
+        <div style="width:100%"><label style="margin-bottom:4px">收集的參與者資料</label>
+        <div class="pfpick">${FIELD_LIST.map(d=>`<label class="pfchk">
+          <input type="checkbox" class="p-f" data-k="${esc(d.key)}"${(v.fields||[]).includes(d.key)?' checked':''}>
+          ${esc(d.label||d.key)}</label>`).join('')}</div></div>
+      </div>
+      <div class="dirtynote" id="pdirty"${presetDirty?'':' hidden'}>⚠️ 有未儲存的變更。</div>
+      <div class="err" id="perr"></div>
+      <div class="edtbtns">
+        <button type="button" class="mini2" id="psave">儲存這個範本</button>
+        <button type="button" class="delbtn" id="pdel">🗑 刪除這個範本</button>
+      </div>
+    </div>`;
+
+  const markDirty=()=>{
+    if(presetDirty) return;
+    presetDirty=true;
+    box.querySelector('#pdirty').hidden=false;
+    drawPresetChips(panel);
+  };
+  box.querySelectorAll('input,select,textarea').forEach(el=>{
+    el.addEventListener('input', markDirty);
+    el.addEventListener('change', markDirty);
+  });
+
+  const read=()=>{
+    const label=box.querySelector('.p-label').value.trim();
+    if(!label) return {err:'請填範本名稱。'};
+    const fields=[...box.querySelectorAll('.p-f')].filter(x=>x.checked).map(x=>x.dataset.k);
+    const mo=box.querySelector('.p-mo').checked;
+    return {val:{
+      id: v.id || slugify(label, presetList.map((x,i)=>i===presetSel?'':x.id).filter(Boolean)),
+      label, hint:box.querySelector('.p-hint').value.trim(),
+      brand:box.querySelector('.p-brand').value,
+      has_slots:box.querySelector('.p-hs').checked,
+      members_only:mo,
+      contact: mo ? true : box.querySelector('.p-cc').checked,
+      allow_party: fields.length ? false : box.querySelector('.p-ap').checked,
+      max_party: Math.max(parseInt(box.querySelector('.p-mp').value,10)||1, 1),
+      fields,
+      title: box.querySelector('.p-title').value.trim(),
+      description: box.querySelector('.p-desc').value.trim(),
+      success_message: box.querySelector('.p-sm').value.trim(),
+      notify_template: box.querySelector('.p-nt').value.trim(),
+    }};
+  };
+
+  box.querySelector('#psave').onclick=async()=>{
+    const err=box.querySelector('#perr'); err.textContent='';
+    const r=read();
+    if(r.err){ err.textContent=r.err; return; }
+    presetList[presetSel]=r.val;
+    const btn=box.querySelector('#psave'); btn.disabled=true; btn.textContent='儲存中…';
+    try{
+      await backend.saveConfig('presets', presetList);
+      PRESETS=JSON.parse(JSON.stringify(presetList));
+      presetDirty=false;
+      toast('已儲存「'+r.val.label+'」');
+      drawPresetChips(panel); drawPresetEditor(panel);
+    }catch(e){
+      err.textContent='儲存失敗：'+(e.message||'請稍後再試。');
+      btn.disabled=false; btn.textContent='儲存這個範本';
+    }
+  };
+
+  box.querySelector('#pdel').onclick=async()=>{
+    if(!confirm(`確定刪除範本「${v.label||'（未命名）'}」？\n（不影響已經建立的活動）`)) return;
+    presetList.splice(presetSel,1);
+    presetSel=Math.min(presetSel, presetList.length-1);
+    try{
+      await backend.saveConfig('presets', presetList);
+      PRESETS=JSON.parse(JSON.stringify(presetList));
+      presetDirty=false;
+      toast('已刪除');
+      drawPresetChips(panel); drawPresetEditor(panel);
+    }catch(e){ alert('刪除失敗：'+(e.message||'請稍後再試。')); }
+  };
+}
+
+// 報名成功通知的預設模板。模板可共用於多場活動，
+// 活動名稱、日期與署名一律用佔位符／依品牌取得，不能寫死。
 function defaultNotify(e){
   return `{姓名} 您好，您已成功報名「{活動名稱}」🎉\n🗓 {日期}`
     + (e && e.has_slots ? `\n🕘 您的時段：{時段}` : '')
     + (e && e.allow_party ? `\n👥 報名人數：{人數} 位` : '')
-    + `\n名額已為您保留，屆時見！\n— ${CONFIG.CAFE_NAME}`;
+    + `\n名額已為您保留，屆時見！\n— ${brandSign(e && e.brand)}`;
 }
 
 // 把佔位符換成實際內容
 function fillNotify(tpl, e, r, slotTime){
   return String(tpl||'')
-    .replace(/{姓名}/g,   r.name || '')
+    .replace(/{姓名}/g,     r.name || '')
     .replace(/{活動名稱}/g, e.title || '')
-    .replace(/{日期}/g,   e.has_slots ? fmtDay(e.event_date) : fmtDate(e.event_date))
-    .replace(/{時段}/g,   slotTime || '')
-    .replace(/{人數}/g,   String(r.party_size || 1));
+    .replace(/{日期}/g,     e.has_slots ? fmtDay(e.event_date) : fmtDate(e.event_date))
+    .replace(/{時段}/g,     slotTime || '')
+    .replace(/{人數}/g,     String(r.party_size || 1));
 }
 
 // ============================================================
@@ -1619,7 +1679,7 @@ async function buildDetail(detail, e){
     </div>`;
 
   detail.querySelector('.invite').value =
-    `【HAMONDE 活動報名】${e.title}\n🗓 ${date}\n名額有限，手刀報名 👉 ${link}`;
+    `【${brandSign(e.brand)} 活動報名】${e.title}\n🗓 ${date}\n名額有限，手刀報名 👉 ${link}`;
   detail.querySelector('.tmpl').value = e.notify_template || defaultNotify(e);
 
   detail.querySelector('[data-a="toggle"]').onclick=async()=>{

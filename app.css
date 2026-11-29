@@ -120,6 +120,9 @@
   .pstb{position:absolute; top:12px; right:12px; width:10px; height:10px; border-radius:50%}
   .pstt{font-size:13px; font-weight:700}
   .pstd{font-size:12px; color:var(--muted); line-height:1.4}
+  .pst.padd{border-style:dashed; color:var(--muted)}
+  .pst.padd .pstt{color:var(--accent-ink)}
+  #peditor{margin-top:14px}
   .pfpick{display:flex; flex-wrap:wrap; gap:8px; margin-top:6px}
   .pfchk{display:flex; align-items:center; gap:6px; font-size:13px; padding:7px 12px;
     border:1px solid var(--line); border-radius:999px; background:#fff; cursor:pointer; margin:0}
